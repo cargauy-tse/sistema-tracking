@@ -6,10 +6,10 @@ async function main(): Promise<void> {
   await productor.connect();
   console.log("Conectado a Kafka");
 
-  const intervalo = iniciarSimulacion(productor);
+  const detenerSimulacion = iniciarSimulacion(productor);
 
   const apagar = async () => {
-    clearInterval(intervalo);
+    detenerSimulacion();
     await productor.disconnect();
     process.exit(0);
   };

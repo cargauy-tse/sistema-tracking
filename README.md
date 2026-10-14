@@ -23,6 +23,15 @@ docker build -t sistema-tracking .
 docker run --rm --env-file .env -v "$(pwd)/kafka-ca.pem:/app/kafka-ca.pem:ro" sistema-tracking
 ```
 
+## Simulación
+
+- `CANTIDAD_VEHICULOS` vehículos con matrículas al azar en formato uruguayo (`SBA1234`).
+  Cambian en cada arranque.
+- Cada vehículo reporta por su cuenta: el primer reporte sale en un momento al azar dentro
+  de `INTERVALO_MS` y los siguientes cada `INTERVALO_MS` ± 10 %, así los eventos se reparten
+  en el tiempo en vez de salir todos juntos.
+- Las posiciones son un paso aleatorio alrededor de Montevideo; todavía no siguen una ruta.
+
 ## Contrato con Kafka
 
 - Topic `tracking-eventos` (3 particiones, retención de 3 días o 2 GiB por partición),
