@@ -9,6 +9,7 @@ Stack: Node.js, TypeScript, kafkajs.
 ```
 npm install
 cp .env.example .env   # completar KAFKA_PASSWORD con el valor real
+cp tracking.config.example.json tracking.config.json   # opcional, ver "Simulación"
 npm run dev             # desarrollo (recarga automatica)
 npm run build && npm start   # produccion
 ```
@@ -20,17 +21,53 @@ El certificado `kafka-ca.pem` se saca del compose de `cargauy-backend`:
 
 ```
 docker build -t sistema-tracking .
-docker run --rm --env-file .env -v "$(pwd)/kafka-ca.pem:/app/kafka-ca.pem:ro" sistema-tracking
+docker run --rm --env-file .env \
+  -v "$(pwd)/kafka-ca.pem:/app/kafka-ca.pem:ro" \
+  -v "$(pwd)/tracking.config.json:/app/tracking.config.json:ro" \
+  sistema-tracking
 ```
+
+El montaje de `tracking.config.json` es opcional: si no está, se usan los valores por
+defecto (ver abajo).
 
 ## Simulación
 
-- `CANTIDAD_VEHICULOS` vehículos con matrículas al azar en formato uruguayo (`SBA1234`).
-  Cambian en cada arranque.
-- Cada vehículo reporta por su cuenta: el primer reporte sale en un momento al azar dentro
-  de `INTERVALO_MS` y los siguientes cada `INTERVALO_MS` ± 10 %, así los eventos se reparten
-  en el tiempo en vez de salir todos juntos.
-- Las posiciones son un paso aleatorio alrededor de Montevideo; todavía no siguen una ruta.
+El comportamiento de la simulación se configura en `tracking.config.json` (no versionado,
+se crea con `cp tracking.config.example.json tracking.config.json`; si no existe, se usan
+los valores por defecto de ese ejemplo). La ruta se puede cambiar con la variable de
+entorno `TRACKING_CONFIG_PATH`.
+
+```json
+{
+  "cantidadVehiculos": 10,
+  "intervaloSegundos": 30,
+  "variacionReporte": 0.1,
+  "matriculas": [],
+  "paron": {
+    "habilitado": false,
+    "duracionSegundos": 60,
+    "frecuenciaSegundos": 300
+  }
+}
+```
+
+- `cantidadVehiculos`: cuántos vehículos simular con matrículas al azar en formato
+  uruguayo (`SBA1234`), que cambian en cada arranque. Se ignora si `matriculas` no está vacío.
+- `matriculas`: lista fija de matrículas a simular (por ejemplo, para que coincidan con
+  vehículos ya cargados en el núcleo). Si tiene elementos, manda sobre `cantidadVehiculos`.
+- `intervaloSegundos`: cada cuánto reporta un vehículo.
+- `variacionReporte`: variación de cada reporte respecto a `intervaloSegundos` (± este
+  porcentaje, entre 0 y 1), para que un vehículo no reporte siempre exactamente al mismo ritmo.
+- `paron`: simula vehículos que pierden cobertura y la recuperan de golpe. Si
+  `habilitado`, cada `frecuenciaSegundos` de funcionamiento normal todos los vehículos dejan
+  de reportar durante `duracionSegundos`; al terminar, cada uno manda de una los eventos que
+  se perdió (con timestamps retroactivos), reproduciendo el pico de ~300 eventos/s que
+  menciona la letra (vehículos que recuperan cobertura y descargan lo acumulado).
+
+Cada vehículo reporta por su cuenta: el primer reporte sale en un momento al azar dentro
+de `intervaloSegundos` y los siguientes cada `intervaloSegundos` ± `variacionReporte`, así
+los eventos se reparten en el tiempo en vez de salir todos juntos (salvo durante un paron).
+Las posiciones son un paso aleatorio alrededor de Montevideo; todavía no siguen una ruta.
 
 ## Contrato con Kafka
 

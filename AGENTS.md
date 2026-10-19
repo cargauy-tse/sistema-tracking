@@ -1,0 +1,48 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Nodo periférico simulado de tracking para carga.uy (laboratorio TSE, Grupo 06): productor Kafka puro. No expone ninguna API que el núcleo consuma — ver `../CLAUDE.md` para el contrato completo con Kafka/el núcleo.
+
+Stack: Node.js, TypeScript, kafkajs. Sin framework, sin tests automatizados.
+
+## Estructura
+
+- `src/config.ts`: carga `.env` (conexión/credenciales de Kafka, obligatorias) y `tracking.config.json` (comportamiento de la simulación, opcional). Convierte los tiempos del JSON (en segundos) a milisegundos antes de exponerlos en `config`; el resto del código nunca ve segundos.
+- `src/vehiculo.ts`: genera vehículos (matrícula + posición inicial) a partir de una cantidad (matrículas al azar, formato uruguayo) o de una lista fija de matrículas.
+- `src/evento.ts`: arma el payload JSON del evento de tracking (`EventoTracking`). `construirEvento` acepta un timestamp explícito opcional — lo usa el backlog del parón para mandar eventos retroactivos.
+- `src/simulador.ts`: el loop principal.
+  - Cada vehículo reporta por su cuenta: primer reporte en un momento al azar dentro de `intervaloSegundos`, los siguientes cada `intervaloSegundos` ± `variacionReporte`.
+  - Si `paron.habilitado`, cada `paron.frecuenciaSegundos` de funcionamiento normal todos los vehículos dejan de reportar por `paron.duracionSegundos`; durante la pausa no se descartan los reportes, se acumulan (`EstadoVehiculo.pendientes`). Al reanudar, cada vehículo manda de golpe lo acumulado con timestamps retroactivos (uno por intervalo salteado), simulando el pico de ~300 eventos/s de vehículos que recuperan cobertura.
+- `src/kafka.ts`: cliente kafkajs (listener `EXTERNAL`, SASL_SSL + SCRAM-SHA-512, certificado autofirmado `kafka-ca.pem`).
+- `src/index.ts`: entrypoint — conecta, arranca la simulación, maneja `SIGINT`/`SIGTERM`.
+
+## Build y run
+
+```
+npm install
+cp .env.example .env   # KAFKA_PASSWORD real; sacar kafka-ca.pem del backend
+cp tracking.config.example.json tracking.config.json   # opcional, ver abajo
+npm run dev             # tsx watch
+npm run build && npm start
+```
+
+- `.env` es *solo* para conexión/credenciales de Kafka (`KAFKA_BROKERS`, `KAFKA_USERNAME`, `KAFKA_PASSWORD`, `KAFKA_CA_CERT_PATH`, `KAFKA_TOPIC`). No le agregues comportamiento de la simulación.
+- `tracking.config.json` (gitignored, igual que `.env`; ruta configurable con `TRACKING_CONFIG_PATH`) es todo lo demás: `cantidadVehiculos`, `matriculas` (si tiene elementos, manda sobre `cantidadVehiculos` y simula exactamente esas), `intervaloSegundos`, `variacionReporte` (0–1), `paron` (`habilitado`/`duracionSegundos`/`frecuenciaSegundos`). Si el archivo no existe, se usan los defaults de `tracking.config.example.json`. Detalle de cada campo en el README.
+- Para que el núcleo genere infracciones reales sobre estos eventos (CU 3.4.5, ver `cargauy-backend/AGENTS.md`) las matrículas de `matriculas` tienen que coincidir con `Vehiculo`s ya cargados en el seed de Postgres del backend; si no, terminan en `matriculas_no_identificadas`.
+
+## Tests
+
+No hay suite automatizada. Para probar un cambio de lógica (p. ej. el parón) sin pegarle a Kafka real: instanciar `iniciarSimulacion` desde un script ad-hoc con un `Producer` falso (`{ send: async ({ messages }) => { ...; return [{ partition: 0, baseOffset: "0" }]; } }`) y mockear `process.env` antes de importar `./config` (los imports de ES modules se evalúan antes que cualquier otro código del archivo, así que si necesitás setear env vars antes de que `config.ts` las lea, hacelo con `await import(...)` dinámico, no con un `import` estático arriba del archivo).
+
+## Gotchas
+
+- **Docker contenedor-contra-contenedor en local no es representativo**: `KAFKA_ADVERTISED_LISTENERS` del backend solo admite una dirección por listener. Si corrés este nodo en su propio contenedor contra el backend local, la conexión inicial a `host.docker.internal:29092` funciona, pero el broker después advierte `localhost:29092` para el resto de la conversación, que no resuelve desde otro contenedor → `ECONNREFUSED` al mandar mensajes. Para probar contra el backend local, correr `npm run dev` directo en el host (`KAFKA_BROKERS=localhost:29092`).
+- **`TimeoutNegativeWarning` de kafkajs al conectar** (`RequestQueue.scheduleCheckPendingRequests`): es un bug/quirk interno de la librería, no de este código — confirmado con `NODE_OPTIONS=--trace-warnings`, el stack entero queda dentro de `node_modules/kafkajs`. No afecta el envío de eventos, se puede ignorar.
+- Si `kafka-ca.pem` no existe en el host al correr `docker run -v "$(pwd)/kafka-ca.pem:/app/kafka-ca.pem:ro" ...`, Docker crea ahí una **carpeta vacía** en lugar de fallar, y después `readFileSync` tira `EISDIR: illegal operation on a directory, read`. Si pasa: borrar esa carpeta y sacar el certificado real con `docker compose cp kafka:/etc/kafka/secrets/kafka-ca.pem .` desde `cargauy-backend`.
+
+## Conventions
+
+- Código y comentarios en español, sin tildes en los comentarios (mismo criterio que `cargauy-backend`).
+- Nombres de función/variable en español, camelCase.
+- `dist/`, `node_modules/`, `.env`, `tracking.config.json`, `*.pem` y `package-lock.json` están gitignored — no son contenido a versionar.

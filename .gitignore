@@ -1,4 +1,6 @@
 .env
+tracking.config.json
 node_modules
+dist
 *.pem
 package-lock.json
