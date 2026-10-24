@@ -6,10 +6,13 @@ export interface EventoTracking {
   geom: { type: "Point"; coordinates: [number, number] };
 }
 
-export function construirEvento(vehiculo: Vehiculo): EventoTracking {
+export function construirEvento(
+  vehiculo: Vehiculo,
+  timestamp: Date = new Date(),
+): EventoTracking {
   return {
     matricula: vehiculo.matricula,
-    timestamp: new Date().toISOString(),
+    timestamp: timestamp.toISOString(),
     geom: { type: "Point", coordinates: [vehiculo.lon, vehiculo.lat] },
   };
 }

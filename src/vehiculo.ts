@@ -13,16 +13,25 @@ const PASO_MAXIMO_METROS = 300;
 const DEPARTAMENTOS = "ABCDEFGHIJKLMNOPQRS";
 const LETRAS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
-export function crearVehiculos(cantidad: number): Vehiculo[] {
-  const matriculas = new Set<string>();
-  while (matriculas.size < cantidad) {
-    matriculas.add(matriculaAleatoria());
-  }
-  return [...matriculas].map((matricula) => ({
+// Con una lista de matriculas, se simula exactamente esas; con un numero, se
+// generan esa cantidad de matriculas al azar
+export function crearVehiculos(cantidadOMatriculas: number | string[]): Vehiculo[] {
+  const matriculas = Array.isArray(cantidadOMatriculas)
+    ? cantidadOMatriculas
+    : matriculasAleatorias(cantidadOMatriculas);
+  return matriculas.map((matricula) => ({
     matricula,
     lat: ORIGEN.lat + (Math.random() - 0.5) * 0.5,
     lon: ORIGEN.lon + (Math.random() - 0.5) * 0.5,
   }));
+}
+
+function matriculasAleatorias(cantidad: number): string[] {
+  const matriculas = new Set<string>();
+  while (matriculas.size < cantidad) {
+    matriculas.add(matriculaAleatoria());
+  }
+  return [...matriculas];
 }
 
 // Formato uruguayo sin espacio, ej. SBA1234

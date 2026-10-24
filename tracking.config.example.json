@@ -1,0 +1,11 @@
+{
+  "cantidadVehiculos": 10,
+  "intervaloSegundos": 30,
+  "variacionReporte": 0.1,
+  "matriculas": [],
+  "paron": {
+    "habilitado": false,
+    "duracionSegundos": 60,
+    "frecuenciaSegundos": 300
+  }
+}
