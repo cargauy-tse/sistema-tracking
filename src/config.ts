@@ -74,11 +74,38 @@ function validarConfiguracionSimulacion(
   }
 }
 
+// Si arranca encendido (reportando) o apagado hasta que el nucleo lo encienda
+// por la API de control
+function leerEstadoInicial(): "encendido" | "apagado" {
+  const valor = (process.env.ESTADO_INICIAL ?? "encendido").toLowerCase();
+  if (valor !== "encendido" && valor !== "apagado") {
+    throw new Error('ESTADO_INICIAL tiene que ser "encendido" o "apagado"');
+  }
+  return valor;
+}
+
+// Token que exige la API de control (header x-admin-token). En produccion es
+// obligatorio: sin el, cualquiera podria apagar el nodo
+function leerNodoToken(): string | undefined {
+  const token = process.env.NODO_TOKEN || undefined;
+  if (!token && process.env.NODE_ENV === "production") {
+    throw new Error("Falta la variable de entorno NODO_TOKEN (obligatoria en produccion)");
+  }
+  return token;
+}
+
 const simulacion = leerConfiguracionSimulacion();
+const kafkaUsername = requerida("KAFKA_USERNAME");
 
 export const config = {
+  // Nombre del nodo: va en cada evento (campo proveedor) y tiene que
+  // coincidir con el nombre con que se lo da de alta en el backoffice
+  nombre: process.env.TRACKING_PROVEEDOR || kafkaUsername,
+  puerto: Number(process.env.PORT ?? 3100),
+  nodoToken: leerNodoToken(),
+  estadoInicial: leerEstadoInicial(),
   kafkaBrokers: (process.env.KAFKA_BROKERS ?? "localhost:29092").split(","),
-  kafkaUsername: requerida("KAFKA_USERNAME"),
+  kafkaUsername,
   kafkaPassword: requerida("KAFKA_PASSWORD"),
   kafkaCaCertPath: process.env.KAFKA_CA_CERT_PATH ?? "./kafka-ca.pem",
   kafkaTopic: process.env.KAFKA_TOPIC ?? "tracking-eventos",
