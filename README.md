@@ -1,8 +1,13 @@
 # Sistema de Tracking (carga.uy)
 
-Nodo periférico simulado: productor de eventos de posición de los vehículos en viaje.
+Nodo periférico simulado: productor de eventos de posición de los vehículos en viaje, con
+una API HTTP de control para que el núcleo lo encienda, lo apague y consulte su estado.
 
-Stack: Node.js, TypeScript, kafkajs.
+Stack: Node.js, TypeScript, kafkajs, Express 5.
+
+Puede haber varios nodos publicando a la vez en el mismo topic (cada uno con sus propios
+vehículos). Todos usan el mismo usuario de Kafka; lo que los distingue es su nombre
+(`TRACKING_PROVEEDOR`), que va en cada evento.
 
 ## Instalar y correr
 
@@ -21,7 +26,7 @@ El certificado `kafka-ca.pem` se saca del compose de `cargauy-backend`:
 
 ```
 docker build -t sistema-tracking .
-docker run --rm --env-file .env \
+docker run --rm --env-file .env -p 3100:3100 \
   -v "$(pwd)/kafka-ca.pem:/app/kafka-ca.pem:ro" \
   -v "$(pwd)/tracking.config.json:/app/tracking.config.json:ro" \
   sistema-tracking
@@ -69,6 +74,44 @@ de `intervaloSegundos` y los siguientes cada `intervaloSegundos` ± `variacionRe
 los eventos se reparten en el tiempo en vez de salir todos juntos (salvo durante un paron).
 Las posiciones son un paso aleatorio alrededor de Montevideo; todavía no siguen una ruta.
 
+## Variables de entorno
+
+| Variable | Default | Qué es |
+|---|---|---|
+| `KAFKA_BROKERS`, `KAFKA_USERNAME`, `KAFKA_PASSWORD`, `KAFKA_CA_CERT_PATH`, `KAFKA_TOPIC` | ver `.env.example` | Conexión a Kafka |
+| `PORT` | `3100` | Puerto de la API de control. No es 3000 para no chocar con el frontoffice en local; con más de un nodo, uno por puerto (3100, 3101, ...). En un PaaS lo suele fijar la plataforma |
+| `NODO_TOKEN` | — | Token que exige la API (header `x-admin-token`). Obligatorio con `NODE_ENV=production` |
+| `TRACKING_PROVEEDOR` | `KAFKA_USERNAME` | Nombre del nodo: va en cada evento y tiene que coincidir con el nombre con que se lo da de alta en el backoffice |
+| `ESTADO_INICIAL` | `encendido` | `encendido` o `apagado` (hasta que el núcleo lo encienda) |
+
+## API de control
+
+Es un canal de control aparte: los eventos siguen yendo solo por Kafka (one-way). Si
+`NODO_TOKEN` está definido, todas las rutas salvo `/health` exigen el header
+`x-admin-token`.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /health` | `{ "estado": "ok" }`, sin autenticación (health check del PaaS) |
+| `GET /estado` | Estado del nodo (ver abajo) |
+| `POST /encender` | Empieza a reportar. Idempotente. Devuelve el estado |
+| `POST /apagar` | Deja de reportar. Idempotente. Devuelve el estado |
+
+```json
+{
+  "nombre": "tracking",
+  "estado": "ENCENDIDO",
+  "vehiculos": 10,
+  "eventosEnviados": 1234,
+  "ultimoEnvio": "2026-11-01T18:00:00.000Z",
+  "ultimoError": null
+}
+```
+
+Apagado no es lo mismo que el paron: no se acumula nada, los vehículos simplemente no
+reportan. Los vehículos (y sus matrículas) se conservan entre un apagado y el siguiente
+encendido.
+
 ## Contrato con Kafka
 
 - Topic `tracking-eventos` (3 particiones, retención de 3 días o 2 GiB por partición),
@@ -92,13 +135,17 @@ JSON, UTF-8:
 {
   "matricula": "SBA1234",
   "timestamp": "2026-10-12T14:32:10.000Z",
-  "geom": { "type": "Point", "coordinates": [-56.1645, -34.9011] }
+  "geom": { "type": "Point", "coordinates": [-56.1645, -34.9011] },
+  "proveedor": "tracking"
 }
 ```
 
 - `matricula`: string.
 - `timestamp`: ISO-8601 en UTC (sufijo `Z`). Momento en el que se capturó la posición
 - `geom`: GeoJSON Point, WGS84 (SRID 4326). **`coordinates` es `[longitud, latitud]`**
+- `proveedor`: string, nombre del nodo que publicó el evento (`TRACKING_PROVEEDOR`). La
+  ingesta lo guarda en Mongo; es opcional del lado del consumidor, para no romper con
+  productores que todavía no lo mandan.
 
 ## Comportamiento ante saturación
 

@@ -2,20 +2,21 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Nodo periférico simulado de tracking para carga.uy (laboratorio TSE, Grupo 06): productor Kafka puro. No expone ninguna API que el núcleo consuma — ver `../CLAUDE.md` para el contrato completo con Kafka/el núcleo.
+Nodo periférico simulado de tracking para carga.uy (laboratorio TSE, Grupo 06): productor Kafka + una API HTTP de control (encender/apagar/estado) que usa el núcleo desde la página de nodos periféricos del backoffice. Los eventos siguen yendo solo por Kafka; la API es un canal de control aparte. Ver `../CLAUDE.md` para el contrato completo con Kafka/el núcleo.
 
-Stack: Node.js, TypeScript, kafkajs. Sin framework, sin tests automatizados.
+Stack: Node.js, TypeScript, kafkajs, Express 5. Sin tests automatizados.
 
 ## Estructura
 
 - `src/config.ts`: carga `.env` (conexión/credenciales de Kafka, obligatorias) y `tracking.config.json` (comportamiento de la simulación, opcional). Convierte los tiempos del JSON (en segundos) a milisegundos antes de exponerlos en `config`; el resto del código nunca ve segundos.
 - `src/vehiculo.ts`: genera vehículos (matrícula + posición inicial) a partir de una cantidad (matrículas al azar, formato uruguayo) o de una lista fija de matrículas.
-- `src/evento.ts`: arma el payload JSON del evento de tracking (`EventoTracking`). `construirEvento` acepta un timestamp explícito opcional — lo usa el backlog del parón para mandar eventos retroactivos.
-- `src/simulador.ts`: el loop principal.
+- `src/evento.ts`: arma el payload JSON del evento de tracking (`EventoTracking`), con `proveedor` = nombre del nodo. `construirEvento(vehiculo, proveedor, timestamp?)`: el timestamp explícito lo usa el backlog del parón para mandar eventos retroactivos.
+- `src/simulador.ts`: clase `Simulador` con `encender()`, `apagar()` (idempotentes) y `resumen()`. Los vehículos se crean una sola vez en el constructor y se conservan entre apagados. Apagar limpia todos los temporizadores (también el del parón) y descarta lo acumulado: apagado no es un parón.
   - Cada vehículo reporta por su cuenta: primer reporte en un momento al azar dentro de `intervaloSegundos`, los siguientes cada `intervaloSegundos` ± `variacionReporte`.
   - Si `paron.habilitado`, cada `paron.frecuenciaSegundos` de funcionamiento normal todos los vehículos dejan de reportar por `paron.duracionSegundos`; durante la pausa no se descartan los reportes, se acumulan (`EstadoVehiculo.pendientes`). Al reanudar, cada vehículo manda de golpe lo acumulado con timestamps retroactivos (uno por intervalo salteado), simulando el pico de ~300 eventos/s de vehículos que recuperan cobertura.
 - `src/kafka.ts`: cliente kafkajs (listener `EXTERNAL`, SASL_SSL + SCRAM-SHA-512, certificado autofirmado `kafka-ca.pem`).
-- `src/index.ts`: entrypoint — conecta, arranca la simulación, maneja `SIGINT`/`SIGTERM`.
+- `src/api.ts`: API de control (`GET /health` abierto; `GET /estado`, `POST /encender`, `POST /apagar` con header `x-admin-token` = `NODO_TOKEN`, comparado en tiempo constante).
+- `src/index.ts`: entrypoint — conecta a Kafka, crea el simulador (lo enciende si `ESTADO_INICIAL=encendido`), levanta la API, maneja `SIGINT`/`SIGTERM`.
 
 ## Build y run
 
@@ -27,13 +28,14 @@ npm run dev             # tsx watch
 npm run build && npm start
 ```
 
-- `.env` es *solo* para conexión/credenciales de Kafka (`KAFKA_BROKERS`, `KAFKA_USERNAME`, `KAFKA_PASSWORD`, `KAFKA_CA_CERT_PATH`, `KAFKA_TOPIC`). No le agregues comportamiento de la simulación.
+- `.env` es para conexión/credenciales de Kafka (`KAFKA_BROKERS`, `KAFKA_USERNAME`, `KAFKA_PASSWORD`, `KAFKA_CA_CERT_PATH`, `KAFKA_TOPIC`) y la identidad/API del nodo (`PORT`, `NODO_TOKEN`, `TRACKING_PROVEEDOR`, `ESTADO_INICIAL`). No le agregues comportamiento de la simulación.
+- Para correr dos nodos a la vez en el host: dos `.env` distintos (otro `PORT`, otro `TRACKING_PROVEEDOR`, otra lista de `matriculas` vía `TRACKING_CONFIG_PATH`), mismo usuario de Kafka.
 - `tracking.config.json` (gitignored, igual que `.env`; ruta configurable con `TRACKING_CONFIG_PATH`) es todo lo demás: `cantidadVehiculos`, `matriculas` (si tiene elementos, manda sobre `cantidadVehiculos` y simula exactamente esas), `intervaloSegundos`, `variacionReporte` (0–1), `paron` (`habilitado`/`duracionSegundos`/`frecuenciaSegundos`). Si el archivo no existe, se usan los defaults de `tracking.config.example.json`. Detalle de cada campo en el README.
 - Para que el núcleo genere infracciones reales sobre estos eventos (CU 3.4.5, ver `cargauy-backend/AGENTS.md`) las matrículas de `matriculas` tienen que coincidir con `Vehiculo`s ya cargados en el seed de Postgres del backend; si no, terminan en `matriculas_no_identificadas`.
 
 ## Tests
 
-No hay suite automatizada. Para probar un cambio de lógica (p. ej. el parón) sin pegarle a Kafka real: instanciar `iniciarSimulacion` desde un script ad-hoc con un `Producer` falso (`{ send: async ({ messages }) => { ...; return [{ partition: 0, baseOffset: "0" }]; } }`) y mockear `process.env` antes de importar `./config` (los imports de ES modules se evalúan antes que cualquier otro código del archivo, así que si necesitás setear env vars antes de que `config.ts` las lea, hacelo con `await import(...)` dinámico, no con un `import` estático arriba del archivo).
+No hay suite automatizada. Para probar un cambio de lógica (p. ej. el parón) sin pegarle a Kafka real: instanciar `Simulador` desde un script ad-hoc con un `Producer` falso (`{ send: async ({ messages }) => { ...; return [{ partition: 0, baseOffset: "0" }]; } }`) y mockear `process.env` antes de importar `./config` (los imports de ES modules se evalúan antes que cualquier otro código del archivo, así que si necesitás setear env vars antes de que `config.ts` las lea, hacelo con `await import(...)` dinámico, no con un `import` estático arriba del archivo).
 
 ## Gotchas
 
