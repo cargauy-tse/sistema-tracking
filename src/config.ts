@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "fs";
+import { log } from "./log";
 
 function requerida(nombre: string): string {
   const valor = process.env[nombre];
@@ -38,9 +39,7 @@ const SIMULACION_POR_DEFECTO: ConfiguracionSimulacionArchivo = {
 function leerConfiguracionSimulacion(): ConfiguracionSimulacionArchivo {
   const ruta = process.env.TRACKING_CONFIG_PATH ?? "./tracking.config.json";
   if (!existsSync(ruta)) {
-    console.log(
-      `No existe ${ruta}: se usan los valores de simulacion por defecto`,
-    );
+    log.info(`No existe ${ruta}: se usan los valores de simulacion por defecto`);
     return SIMULACION_POR_DEFECTO;
   }
   const contenido = JSON.parse(readFileSync(ruta, "utf-8"));

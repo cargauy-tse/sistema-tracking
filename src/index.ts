@@ -2,24 +2,25 @@ import "dotenv/config";
 import { crearApi } from "./api";
 import { config } from "./config";
 import { productor } from "./kafka";
+import { log } from "./log";
 import { Simulador } from "./simulador";
 
 async function main(): Promise<void> {
   await productor.connect();
-  console.log("Conectado a Kafka");
+  log.info("Conectado a Kafka");
 
   const simulador = new Simulador(productor);
   if (config.estadoInicial === "encendido") {
     simulador.encender();
   } else {
-    console.log(`Nodo ${config.nombre} arranca apagado: se enciende por la API de control`);
+    log.info(`Nodo ${config.nombre} arranca apagado: se enciende por la API de control`);
   }
 
   if (!config.nodoToken) {
-    console.warn("NODO_TOKEN sin definir: la API de control no exige autenticacion");
+    log.warn("NODO_TOKEN sin definir: la API de control no exige autenticacion");
   }
   const servidor = crearApi(simulador, config.nodoToken).listen(config.puerto, () =>
-    console.log(`API de control del nodo ${config.nombre} escuchando en puerto ${config.puerto}`),
+    log.info(`API de control del nodo ${config.nombre} escuchando en puerto ${config.puerto}`),
   );
 
   const apagar = async () => {
@@ -33,6 +34,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error("No se pudo iniciar el nodo de tracking", err);
+  log.fatal({ err }, "No se pudo iniciar el nodo de tracking");
   process.exit(1);
 });

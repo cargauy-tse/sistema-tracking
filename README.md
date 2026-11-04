@@ -83,6 +83,15 @@ Las posiciones son un paso aleatorio alrededor de Montevideo; todavía no siguen
 | `NODO_TOKEN` | — | Token que exige la API (header `x-admin-token`). Obligatorio con `NODE_ENV=production` |
 | `TRACKING_PROVEEDOR` | `KAFKA_USERNAME` | Nombre del nodo: va en cada evento y tiene que coincidir con el nombre con que se lo da de alta en el backoffice |
 | `ESTADO_INICIAL` | `encendido` | `encendido` o `apagado` (hasta que el núcleo lo encienda) |
+| `LOG_LEVEL` | `info` | Nivel de los logs (`debug`, `info`, `warn`, `error`) |
+
+## Logs
+
+Los logs salen por stdout en JSON, una línea por log (pino). Cada evento enviado y cada
+pedido a la API de control (salvo `/health`) llevan `traceId` y `spanId`: los pedidos
+usan el `traceId` del header `traceparent` que manda el núcleo, y cada evento tiene el
+suyo, que viaja en los headers del mensaje de Kafka. Para leerlos formateados en
+desarrollo: `npm run dev:legible`.
 
 ## API de control
 
@@ -123,6 +132,8 @@ encendido.
   consumidor (`ingesta-tracking`) — este nodo no tiene que garantizar exactly-once ni
   orden de entrega.
 - **Clave de partición del mensaje Kafka = `matricula`** del vehículo.
+- Header `traceparent` (W3C Trace Context): cada evento sale con su propio `traceId`, que
+  la ingesta del núcleo usa en sus logs al procesarlo.
 - Conexión por el listener `EXTERNAL` del broker: `SASL_SSL` + `SCRAM-SHA-512`, usuario
   `KAFKA_TRACKING_USER` (solo tiene permiso de escritura/`Describe` sobre
   `tracking-eventos`). Hay que confiar en el certificado autofirmado `kafka-ca.pem`

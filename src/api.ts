@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
+import { log } from "./log";
 import { Simulador } from "./simulador";
+import { middlewareTraza } from "./traza";
 
 /**
  * API de control del nodo: el nucleo de carga.uy la usa para encender,
@@ -14,6 +16,20 @@ import { Simulador } from "./simulador";
 export function crearApi(simulador: Simulador, token: string | undefined): express.Express {
   const app = express();
   app.disable("x-powered-by");
+
+  // Cada pedido corre con la traza que manda el nucleo (header traceparent) y
+  // se loguea al terminar; /health no, porque lo consulta el PaaS todo el tiempo
+  app.use(
+    middlewareTraza((req, res, ms) => {
+      if (req.path === "/health") return;
+      const datos = { metodo: req.method, ruta: req.path, estado: res.statusCode, duracionMs: Math.round(ms) };
+      if (res.statusCode >= 500) {
+        log.warn(datos, `${req.method} ${req.path} -> ${res.statusCode}`);
+      } else {
+        log.info(datos, `${req.method} ${req.path} -> ${res.statusCode}`);
+      }
+    }),
+  );
 
   app.get("/health", (_req, res) => {
     res.json({ estado: "ok" });
