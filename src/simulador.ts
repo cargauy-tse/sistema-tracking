@@ -2,6 +2,8 @@ import { Producer } from "kafkajs";
 import { config } from "./config";
 import { avanzar, crearVehiculos, Vehiculo } from "./vehiculo";
 import { construirEvento } from "./evento";
+import { log } from "./log";
+import { conTraza, HEADER_TRAZA, sinTraza, traceparentActual } from "./traza";
 
 interface EstadoVehiculo {
   vehiculo: Vehiculo;
@@ -51,9 +53,9 @@ export class Simulador {
     const vehiculos: Vehiculo[] = crearVehiculos(
       config.matriculas.length > 0 ? config.matriculas : config.cantidadVehiculos,
     );
-    console.log(
-      `Simulando ${vehiculos.length} vehiculos en viaje: ` +
-        vehiculos.map((vehiculo) => vehiculo.matricula).join(", "),
+    log.info(
+      { matriculas: vehiculos.map((vehiculo) => vehiculo.matricula) },
+      `Simulando ${vehiculos.length} vehiculos en viaje`,
     );
     this.estados = new Map(
       vehiculos.map((vehiculo) => [vehiculo.matricula, { vehiculo, pendientes: 0 }]),
@@ -66,13 +68,17 @@ export class Simulador {
       return;
     }
     this.encendido = true;
-    for (const estado of this.estados.values()) {
-      this.programar(estado, Math.random() * config.intervaloMs);
-    }
-    if (config.paron.habilitado) {
-      this.detenerParon = this.iniciarCicloDeParon();
-    }
-    console.log(`Nodo ${config.nombre} encendido`);
+    // Lo encienden desde un pedido a la API de control: los reportes no son
+    // parte de ese pedido (cada evento tiene su propia traza)
+    sinTraza(() => {
+      for (const estado of this.estados.values()) {
+        this.programar(estado, Math.random() * config.intervaloMs);
+      }
+      if (config.paron.habilitado) {
+        this.detenerParon = this.iniciarCicloDeParon();
+      }
+    });
+    log.info(`Nodo ${config.nombre} encendido`);
   }
 
   /** Deja de reportar y descarta lo acumulado. Si ya estaba apagado no hace nada. */
@@ -91,7 +97,7 @@ export class Simulador {
     for (const estado of this.estados.values()) {
       estado.pendientes = 0;
     }
-    console.log(`Nodo ${config.nombre} apagado`);
+    log.info(`Nodo ${config.nombre} apagado`);
   }
 
   resumen(): ResumenSimulacion {
@@ -113,16 +119,29 @@ export class Simulador {
       if (this.estadoParon.activo) {
         estado.pendientes++;
       } else {
-        this.reportar(estado.vehiculo).catch((err) =>
-          this.registrarError(`Error enviando el evento de ${estado.vehiculo.matricula}`, err),
-        );
+        // El error ya lo registro reportar, con la traza del evento
+        this.reportar(estado.vehiculo).catch(() => {});
       }
       this.programar(estado, proximoReporteMs());
     }, demoraMs);
     this.temporizadores.set(estado.vehiculo.matricula, temporizador);
   }
 
-  private async reportar(vehiculo: Vehiculo, timestamp: Date = new Date()): Promise<void> {
+  // Cada evento es una operacion propia: sale con su traza en el header
+  // traceparent, que la ingesta del nucleo continua al guardarlo
+  private reportar(vehiculo: Vehiculo, timestamp: Date = new Date()): Promise<void> {
+    return conTraza(undefined, async () => {
+      try {
+        await this.enviar(vehiculo, timestamp);
+      } catch (err) {
+        // Se loguea aca para que el error lleve la traza del evento
+        this.registrarError(`Error enviando el evento de ${vehiculo.matricula}`, err);
+        throw err;
+      }
+    });
+  }
+
+  private async enviar(vehiculo: Vehiculo, timestamp: Date): Promise<void> {
     avanzar(vehiculo);
     const [resultado] = await this.productor.send({
       topic: config.kafkaTopic,
@@ -130,20 +149,27 @@ export class Simulador {
         {
           key: vehiculo.matricula,
           value: JSON.stringify(construirEvento(vehiculo, config.nombre, timestamp)),
+          headers: { [HEADER_TRAZA]: traceparentActual()! },
         },
       ],
     });
     this.eventosEnviados++;
     this.ultimoEnvio = new Date();
     this.ultimoError = null;
-    console.log(
+    log.info(
+      {
+        matricula: vehiculo.matricula,
+        timestamp: timestamp.toISOString(),
+        particion: resultado.partition,
+        offset: resultado.baseOffset,
+      },
       `${vehiculo.matricula} -> particion ${resultado.partition}, offset ${resultado.baseOffset}`,
     );
   }
 
   private registrarError(mensaje: string, err: unknown): void {
     this.ultimoError = `${mensaje}: ${err instanceof Error ? err.message : String(err)}`;
-    console.error(mensaje, err);
+    log.error({ err }, mensaje);
   }
 
   // Cada paron.frecuenciaMs de funcionamiento normal, pausa paron.duracionMs y
@@ -154,19 +180,14 @@ export class Simulador {
     const esperarProximoParon = () => {
       temporizadorActual = setTimeout(() => {
         this.estadoParon.activo = true;
-        console.log(
-          `Paron: los vehiculos dejan de reportar por ${config.paron.duracionMs} ms`,
-        );
+        log.info(`Paron: los vehiculos dejan de reportar por ${config.paron.duracionMs} ms`);
         temporizadorActual = setTimeout(() => {
           this.estadoParon.activo = false;
-          console.log("Fin del paron: los vehiculos descargan lo acumulado");
+          log.info("Fin del paron: los vehiculos descargan lo acumulado");
           for (const estado of this.estados.values()) {
-            this.descargarPendientes(estado).catch((err) =>
-              this.registrarError(
-                `Error descargando el backlog de ${estado.vehiculo.matricula}`,
-                err,
-              ),
-            );
+            // Corta en el primer evento que falla; el error ya lo registro
+            // reportar, con la traza de ese evento
+            this.descargarPendientes(estado).catch(() => {});
           }
           esperarProximoParon();
         }, config.paron.duracionMs);
@@ -191,7 +212,8 @@ export class Simulador {
       return;
     }
     estado.pendientes = 0;
-    console.log(
+    log.info(
+      { matricula: estado.vehiculo.matricula, cantidad },
       `${estado.vehiculo.matricula} descarga ${cantidad} evento(s) acumulado(s)`,
     );
     const ahora = Date.now();
