@@ -52,12 +52,29 @@ function leerConfiguracionSimulacion(): ConfiguracionSimulacionArchivo {
   return simulacion;
 }
 
+// TRACKING_INTERVALO_SEGUNDOS manda sobre el archivo: en un PaaS es mas facil
+// cambiar una variable de entorno que subir el archivo
+function leerIntervaloSegundos(desdeArchivo: number): number {
+  const valor = process.env.TRACKING_INTERVALO_SEGUNDOS;
+  if (!valor) {
+    return desdeArchivo;
+  }
+  const segundos = Number(valor);
+  if (!Number.isFinite(segundos) || segundos <= 0) {
+    throw new Error("TRACKING_INTERVALO_SEGUNDOS tiene que ser un numero mayor a 0");
+  }
+  return segundos;
+}
+
 function validarConfiguracionSimulacion(
   simulacion: ConfiguracionSimulacionArchivo,
   ruta: string,
 ): void {
   if (!Array.isArray(simulacion.matriculas)) {
     throw new Error(`${ruta}: "matriculas" tiene que ser una lista de strings`);
+  }
+  if (!(simulacion.intervaloSegundos > 0)) {
+    throw new Error(`${ruta}: "intervaloSegundos" tiene que ser mayor a 0`);
   }
   if (simulacion.variacionReporte < 0 || simulacion.variacionReporte > 1) {
     throw new Error(`${ruta}: "variacionReporte" tiene que estar entre 0 y 1`);
@@ -109,7 +126,7 @@ export const config = {
   kafkaCaCertPath: process.env.KAFKA_CA_CERT_PATH ?? "./kafka-ca.pem",
   kafkaTopic: process.env.KAFKA_TOPIC ?? "tracking-eventos",
   cantidadVehiculos: simulacion.cantidadVehiculos,
-  intervaloMs: simulacion.intervaloSegundos * 1000,
+  intervaloMs: leerIntervaloSegundos(simulacion.intervaloSegundos) * 1000,
   variacionReporte: simulacion.variacionReporte,
   matriculas: simulacion.matriculas,
   paron: {

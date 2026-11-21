@@ -60,7 +60,8 @@ entorno `TRACKING_CONFIG_PATH`.
   uruguayo (`SBA1234`), que cambian en cada arranque. Se ignora si `matriculas` no está vacío.
 - `matriculas`: lista fija de matrículas a simular (por ejemplo, para que coincidan con
   vehículos ya cargados en el núcleo). Si tiene elementos, manda sobre `cantidadVehiculos`.
-- `intervaloSegundos`: cada cuánto reporta un vehículo.
+- `intervaloSegundos`: cada cuánto reporta un vehículo. La variable de entorno
+  `TRACKING_INTERVALO_SEGUNDOS` manda sobre este valor.
 - `variacionReporte`: variación de cada reporte respecto a `intervaloSegundos` (± este
   porcentaje, entre 0 y 1), para que un vehículo no reporte siempre exactamente al mismo ritmo.
 - `paron`: simula vehículos que pierden cobertura y la recuperan de golpe. Si
@@ -82,6 +83,7 @@ Las posiciones son un paso aleatorio alrededor de Montevideo; todavía no siguen
 | `PORT` | `3100` | Puerto de la API de control. No es 3000 para no chocar con el frontoffice en local; con más de un nodo, uno por puerto (3100, 3101, ...). En un PaaS lo suele fijar la plataforma |
 | `NODO_TOKEN` | — | Token que exige la API (header `x-admin-token`). Obligatorio con `NODE_ENV=production` |
 | `TRACKING_PROVEEDOR` | `KAFKA_USERNAME` | Nombre del nodo: va en cada evento y tiene que coincidir con el nombre con que se lo da de alta en el backoffice |
+| `TRACKING_INTERVALO_SEGUNDOS` | `intervaloSegundos` del archivo | Cada cuánto reporta cada vehículo, en segundos (mayor a 0) |
 | `ESTADO_INICIAL` | `encendido` | `encendido` o `apagado` (hasta que el núcleo lo encienda) |
 | `LOG_LEVEL` | `info` | Nivel de los logs (`debug`, `info`, `warn`, `error`) |
 
