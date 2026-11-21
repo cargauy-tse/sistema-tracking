@@ -17,6 +17,7 @@ Stack: Node.js, TypeScript, kafkajs, Express 5. Sin tests automatizados.
 - `src/kafka.ts`: cliente kafkajs (listener `EXTERNAL`, SASL_SSL + SCRAM-SHA-512, certificado autofirmado `kafka-ca.pem`).
 - `src/api.ts`: API de control (`GET /health` abierto; `GET /estado`, `POST /encender`, `POST /apagar` con header `x-admin-token` = `NODO_TOKEN`, comparado en tiempo constante).
 - `src/log.ts` / `src/traza.ts`: logs JSON con pino; cada log lleva `traceId`/`spanId` de la operacion en curso (`AsyncLocalStorage`). Los pedidos a la API continuan el `traceparent` del nucleo; cada evento abre su propia traza (`conTraza`) y la manda en el header `traceparent` del mensaje. Los timers se programan con `sinTraza` para no quedar atados al pedido que encendio el nodo. No uses `console.*`.
+- `src/demo/recorrido.ts`: los puntos del recorrido de demo (Montevideo a Colonia con desvio por Nueva Helvecia). `POST /demo/recorrido` los reproduce para una matricula con `Simulador.reproducirRecorrido` (posiciones fijas, sin `avanzar`); `scripts/gpx-demo.ts` (`npm run demo:gpx`) genera `demo/recorrido-demo.gpx` con los mismos puntos para el emulador. Si se cambian los puntos, regenerar el GPX.
 - `src/index.ts`: entrypoint — conecta a Kafka, crea el simulador (lo enciende si `ESTADO_INICIAL=encendido`), levanta la API, maneja `SIGINT`/`SIGTERM`.
 
 ## Build y run

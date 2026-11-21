@@ -2,6 +2,7 @@ import { Producer } from "kafkajs";
 import { config } from "./config";
 import { avanzar, crearVehiculos, Vehiculo } from "./vehiculo";
 import { construirEvento } from "./evento";
+import { PuntoRecorrido } from "./demo/recorrido";
 import { log } from "./log";
 import { conTraza, HEADER_TRAZA, sinTraza, traceparentActual } from "./traza";
 
@@ -12,6 +13,8 @@ interface EstadoVehiculo {
 }
 
 export type EstadoSimulacion = "ENCENDIDO" | "APAGADO";
+
+export class RecorridoRechazado extends Error {}
 
 /** Lo que devuelve GET /estado de la API de control. */
 export interface ResumenSimulacion {
@@ -43,6 +46,7 @@ export class Simulador {
   private readonly estados: Map<string, EstadoVehiculo>;
   private readonly estadoParon = { activo: false };
   private readonly temporizadores = new Map<string, NodeJS.Timeout>();
+  private readonly recorridos = new Map<string, NodeJS.Timeout>();
   private detenerParon: () => void = () => {};
   private encendido = false;
   private eventosEnviados = 0;
@@ -91,6 +95,9 @@ export class Simulador {
       clearTimeout(temporizador);
     }
     this.temporizadores.clear();
+    for (const matricula of [...this.recorridos.keys()]) {
+      this.detenerRecorrido(matricula);
+    }
     this.detenerParon();
     this.detenerParon = () => {};
     this.estadoParon.activo = false;
@@ -98,6 +105,61 @@ export class Simulador {
       estado.pendientes = 0;
     }
     log.info(`Nodo ${config.nombre} apagado`);
+  }
+
+  /**
+   * Reporta las posiciones de un recorrido fijo para una matricula, una cada
+   * `intervaloMs` y con el timestamp del momento del envio. Si esa matricula
+   * ya estaba reproduciendo un recorrido, lo reemplaza.
+   */
+  reproducirRecorrido(
+    matricula: string,
+    puntos: readonly PuntoRecorrido[],
+    intervaloMs: number,
+  ): void {
+    if (!this.encendido) {
+      throw new RecorridoRechazado("El nodo esta apagado");
+    }
+    // Sus posiciones al azar se mezclarian con las del recorrido
+    if (this.estados.has(matricula)) {
+      throw new RecorridoRechazado(`El nodo ya simula la matricula ${matricula}`);
+    }
+    this.detenerRecorrido(matricula);
+    log.info(
+      { matricula, puntos: puntos.length, intervaloMs },
+      `${matricula} empieza a reproducir un recorrido de ${puntos.length} puntos`,
+    );
+    sinTraza(() => this.reportarPunto(matricula, puntos, 0, intervaloMs));
+  }
+
+  /** Devuelve si la matricula estaba reproduciendo un recorrido. */
+  detenerRecorrido(matricula: string): boolean {
+    const temporizador = this.recorridos.get(matricula);
+    if (!temporizador) {
+      return false;
+    }
+    clearTimeout(temporizador);
+    this.recorridos.delete(matricula);
+    log.info({ matricula }, `${matricula} deja de reproducir su recorrido`);
+    return true;
+  }
+
+  private reportarPunto(
+    matricula: string,
+    puntos: readonly PuntoRecorrido[],
+    indice: number,
+    intervaloMs: number,
+  ): void {
+    this.reportar({ matricula, ...puntos[indice] }).catch(() => {});
+    if (indice === puntos.length - 1) {
+      this.recorridos.delete(matricula);
+      log.info({ matricula }, `${matricula} termino su recorrido`);
+      return;
+    }
+    this.recorridos.set(
+      matricula,
+      setTimeout(() => this.reportarPunto(matricula, puntos, indice + 1, intervaloMs), intervaloMs),
+    );
   }
 
   resumen(): ResumenSimulacion {
@@ -119,6 +181,7 @@ export class Simulador {
       if (this.estadoParon.activo) {
         estado.pendientes++;
       } else {
+        avanzar(estado.vehiculo);
         // El error ya lo registro reportar, con la traza del evento
         this.reportar(estado.vehiculo).catch(() => {});
       }
@@ -142,7 +205,6 @@ export class Simulador {
   }
 
   private async enviar(vehiculo: Vehiculo, timestamp: Date): Promise<void> {
-    avanzar(vehiculo);
     const [resultado] = await this.productor.send({
       topic: config.kafkaTopic,
       messages: [
@@ -218,6 +280,7 @@ export class Simulador {
     );
     const ahora = Date.now();
     for (let i = cantidad; i >= 1 && this.encendido; i--) {
+      avanzar(estado.vehiculo);
       await this.reportar(estado.vehiculo, new Date(ahora - i * config.intervaloMs));
     }
   }

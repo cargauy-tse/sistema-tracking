@@ -8,7 +8,8 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
-    "dev:legible": "tsx watch src/index.ts | pino-pretty"
+    "dev:legible": "tsx watch src/index.ts | pino-pretty",
+    "demo:gpx": "tsx scripts/gpx-demo.ts"
   },
   "dependencies": {
     "dotenv": "^18.0.7",

@@ -117,9 +117,36 @@ Es un canal de control aparte: los eventos siguen yendo solo por Kafka (one-way)
 }
 ```
 
+| `POST /demo/recorrido` | Reproduce el recorrido de demo para una matrícula (ver "Recorrido de demo"). 202 |
+| `DELETE /demo/recorrido/:matricula` | Corta el recorrido de esa matrícula. 204, o 404 si no estaba reproduciendo |
+
 Apagado no es lo mismo que el paron: no se acumula nada, los vehículos simplemente no
 reportan. Los vehículos (y sus matrículas) se conservan entre un apagado y el siguiente
 encendido.
+
+## Recorrido de demo
+
+Viaje fijo del Puerto de Montevideo al Puerto de Colonia por Ruta 1, con un desvío que
+deja la ruta por la Ruta 53, entra a Nueva Helvecia y vuelve por la Ruta 52 y Colonia
+Valdense (hasta ~4 km fuera de la ruta). Son 59 puntos (`src/demo/recorrido.ts`): cada
+~4 km sobre la ruta y cada ~700 m en el desvío, sacados del trazado de OpenStreetMap.
+
+```
+curl -X POST http://localhost:3100/demo/recorrido \
+  -H "x-admin-token: $NODO_TOKEN" -H "Content-Type: application/json" \
+  -d '{"matricula": "SCK7354", "duracionSegundos": 30}'
+```
+
+- Manda todos los puntos repartidos en `duracionSegundos` (1 a 30, por defecto 30), cada
+  evento con el timestamp del envío. Responde enseguida con la cantidad de puntos.
+- Exige el nodo encendido y una matrícula que el nodo no esté simulando (409 si no).
+  Pedirlo otra vez para la misma matrícula reinicia el recorrido; apagar el nodo lo corta.
+- El núcleo audita la ruta con las posiciones entre el inicio y el fin del viaje, y
+  cualquier posición fuera de ese rango genera un `VIAJE_SIN_GUIA`: hay que pedirlo
+  después de registrar el inicio y registrar el fin cuando termina.
+- Para el emulador de Android: `demo/recorrido-demo.gpx` tiene los mismos puntos,
+  repartidos en 30 s (`npm run demo:gpx -- <segundos>` lo regenera con otra duración). Se carga en
+  Extended controls > Location > Routes y se reproduce a 1x junto con el pedido.
 
 ## Contrato con Kafka
 

@@ -1,7 +1,8 @@
 import { timingSafeEqual } from "crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { log } from "./log";
-import { Simulador } from "./simulador";
+import { RECORRIDO_DEMO } from "./demo/recorrido";
+import { RecorridoRechazado, Simulador } from "./simulador";
 import { middlewareTraza } from "./traza";
 
 /**
@@ -58,8 +59,50 @@ export function crearApi(simulador: Simulador, token: string | undefined): expre
     res.json(simulador.resumen());
   });
 
+  app.post("/demo/recorrido", autenticado, express.json(), (req, res) => {
+    const matricula = String(req.body?.matricula ?? "").trim().toUpperCase();
+    const duracionSegundos = Number(req.body?.duracionSegundos ?? DURACION_MAXIMA_DEMO_SEGUNDOS);
+    if (!MATRICULA.test(matricula)) {
+      res.status(400).json({ error: "matricula tiene que tener el formato SBA1234" });
+      return;
+    }
+    if (!(duracionSegundos >= 1 && duracionSegundos <= DURACION_MAXIMA_DEMO_SEGUNDOS)) {
+      res.status(400).json({
+        error: `duracionSegundos tiene que estar entre 1 y ${DURACION_MAXIMA_DEMO_SEGUNDOS}`,
+      });
+      return;
+    }
+    const intervaloMs = (duracionSegundos * 1000) / (RECORRIDO_DEMO.length - 1);
+    try {
+      simulador.reproducirRecorrido(matricula, RECORRIDO_DEMO, intervaloMs);
+    } catch (err) {
+      if (err instanceof RecorridoRechazado) {
+        res.status(409).json({ error: err.message });
+        return;
+      }
+      throw err;
+    }
+    res.status(202).json({
+      matricula,
+      puntos: RECORRIDO_DEMO.length,
+      duracionSegundos,
+    });
+  });
+
+  app.delete("/demo/recorrido/:matricula", autenticado, (req, res) => {
+    const matricula = String(req.params.matricula).toUpperCase();
+    if (!simulador.detenerRecorrido(matricula)) {
+      res.status(404).json({ error: `${matricula} no esta reproduciendo un recorrido` });
+      return;
+    }
+    res.status(204).end();
+  });
+
   return app;
 }
+
+const MATRICULA = /^[A-Z]{3}\d{4}$/;
+const DURACION_MAXIMA_DEMO_SEGUNDOS = 30;
 
 // Comparacion en tiempo constante, para no filtrar el token por tiempos de respuesta
 function tokenValido(recibido: string | undefined, esperado: string): boolean {
